@@ -256,6 +256,11 @@ def visualization(tracks, scores, args):
                     "y": track["proc_track"]["y"][fidx],
                 }
             )
+    if not flist:
+        raise RuntimeError(
+            "No frames were extracted from the clip — the input video may be "
+            "unreadable, truncated, or contain no video stream"
+        )
     firstImage = cv2.imread(flist[0])
     fw = firstImage.shape[1]
     fh = firstImage.shape[0]

@@ -31,7 +31,13 @@ image = (
 weights_vol = modal.Volume.from_name("lr-asd-weights", create_if_missing=True)
 
 
-@app.function(image=image, gpu="L4", timeout=600, scaledown_window=60)
+@app.function(
+    image=image,
+    gpu="L4",
+    timeout=600,
+    scaledown_window=60,
+    max_containers=2,
+)
 def run_pipeline_gpu(clip_id: str, video_bytes: bytes) -> list:
     import sys, pathlib, tempfile
 
