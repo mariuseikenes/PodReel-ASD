@@ -33,7 +33,10 @@ weights_vol = modal.Volume.from_name("lr-asd-weights", create_if_missing=True)
 
 @app.function(
     image=image,
-    gpu="L4",
+    # A10G, not L4: L4 capacity was unavailable for best-effort accounts
+    # (inputs sat "Pending" on Modal's dashboard 10-15+ minutes before
+    # running). A10G scheduled in ~6s in the same test window.
+    gpu="A10G",
     timeout=600,
     scaledown_window=60,
     max_containers=2,
