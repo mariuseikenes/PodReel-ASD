@@ -1,4 +1,6 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+
+from podreel_asd.config import validate_clip_url_syntax
 
 
 class DetectRequest(BaseModel):
@@ -7,6 +9,11 @@ class DetectRequest(BaseModel):
     clip_ext: str
     start: int
     end: int
+
+    @field_validator("clip_url")
+    @classmethod
+    def check_clip_url(cls, value: str) -> str:
+        return validate_clip_url_syntax(value)
 
 
 class Proc(BaseModel):
