@@ -9,6 +9,7 @@ from sklearn.metrics import accuracy_score, f1_score
 
 from podreel_asd.asd_core.model.faceDetector.s3fd import S3FD
 from podreel_asd.asd_core.ASD import ASD
+from podreel_asd.validation import validate_clip_id
 from pathlib import Path
 
 PACKAGE_DIR = Path(__file__).resolve().parent  # asd_core/
@@ -133,17 +134,50 @@ def crop_video(args, track, cropFile):
     audioStart = (track["frame"][0]) / 25
     audioEnd = (track["frame"][-1] + 1) / 25
     vOut.release()
-    command = (
-        "ffmpeg -y -i %s -async 1 -ac 1 -vn -acodec pcm_s16le -ar 16000 -threads %d -ss %.3f -to %.3f %s -loglevel panic"
-        % (args.audioFilePath, args.nDataLoaderThread, audioStart, audioEnd, audioTmp)
-    )
-    output = subprocess.call(command, shell=True, stdout=None)  # Crop audio file
+    command = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(args.audioFilePath),
+        "-async",
+        "1",
+        "-ac",
+        "1",
+        "-vn",
+        "-acodec",
+        "pcm_s16le",
+        "-ar",
+        "16000",
+        "-threads",
+        str(args.nDataLoaderThread),
+        "-ss",
+        f"{audioStart:.3f}",
+        "-to",
+        f"{audioEnd:.3f}",
+        str(audioTmp),
+        "-loglevel",
+        "panic",
+    ]
+    subprocess.run(command, shell=False, check=True)  # Crop audio file
     _, audio = wavfile.read(audioTmp)
-    command = (
-        "ffmpeg -y -i %st.avi -i %s -threads %d -c:v copy -c:a copy %s.avi -loglevel panic"
-        % (cropFile, audioTmp, args.nDataLoaderThread, cropFile)
-    )  # Combine audio and video file
-    output = subprocess.call(command, shell=True, stdout=None)
+    command = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        f"{cropFile}t.avi",
+        "-i",
+        str(audioTmp),
+        "-threads",
+        str(args.nDataLoaderThread),
+        "-c:v",
+        "copy",
+        "-c:a",
+        "copy",
+        f"{cropFile}.avi",
+        "-loglevel",
+        "panic",
+    ]  # Combine audio and video file
+    subprocess.run(command, shell=False, check=True)
     os.remove(cropFile + "t.avi")
     return {"track": track, "proc_track": dets}
 
@@ -294,16 +328,24 @@ def visualization(tracks, scores, args):
             )
         vOut.write(image)
     vOut.release()
-    command = (
-        "ffmpeg -y -i %s -i %s -threads %d -c:v copy -c:a copy %s -loglevel panic"
-        % (
-            os.path.join(args.pyaviPath, "video_only.avi"),
-            os.path.join(args.pyaviPath, "audio.wav"),
-            args.nDataLoaderThread,
-            os.path.join(args.pyaviPath, "video_out.avi"),
-        )
-    )
-    output = subprocess.call(command, shell=True, stdout=None)
+    command = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        os.path.join(args.pyaviPath, "video_only.avi"),
+        "-i",
+        os.path.join(args.pyaviPath, "audio.wav"),
+        "-threads",
+        str(args.nDataLoaderThread),
+        "-c:v",
+        "copy",
+        "-c:a",
+        "copy",
+        os.path.join(args.pyaviPath, "video_out.avi"),
+        "-loglevel",
+        "panic",
+    ]
+    subprocess.run(command, shell=False, check=True)
 
 
 def evaluate_col_ASD(tracks, scores, args):
@@ -396,7 +438,29 @@ def evaluate_col_ASD(tracks, scores, args):
     print("Average F1:%.2f" % (100 * (F1s / 5)))
 
 
+def _resolve_video_path(video_folder: str, video_name: str) -> str:
+    video_dir = Path(video_folder)
+    mp4_candidate = video_dir / f"{video_name}.mp4"
+    if mp4_candidate.is_file():
+        return str(mp4_candidate)
+
+    if video_dir.is_dir():
+        matches = sorted(
+            path
+            for path in video_dir.iterdir()
+            if path.is_file() and path.stem == video_name and path.suffix
+        )
+        if matches:
+            return str(matches[0])
+
+    raise FileNotFoundError(
+        f"No video file found for clip_id={video_name!r} in {video_folder!r}"
+    )
+
+
 def run_pipeline(video_name: str, video_folder: str, output_dir: str):
+    validate_clip_id(video_name)
+
     # This preprocesstion is modified based on this [repository](https://github.com/joonson/syncnet_python).
     # ```
     # .
@@ -426,7 +490,7 @@ def run_pipeline(video_name: str, video_folder: str, output_dir: str):
 
     print("DEVICE: ", device)
     args = SimpleNamespace(
-        videoPath=glob.glob(os.path.join(video_folder, video_name + ".*"))[0],
+        videoPath=_resolve_video_path(video_folder, video_name),
         savePath=output_dir,
         pyaviPath=os.path.join(output_dir, "pyavi"),
         pyframesPath=os.path.join(output_dir, "pyframes"),
@@ -462,11 +526,46 @@ def run_pipeline(video_name: str, video_folder: str, output_dir: str):
     args.videoFilePath = os.path.join(args.pyaviPath, "video.avi")
     # If duration did not set, extract the whole video, otherwise extract the video from 'args.start' to 'args.start + args.duration'
     if args.duration == 0:
-        command = f"ffmpeg -y -i {args.videoPath} -qscale:v 2 -threads {args.nDataLoaderThread} -async 1 -r 25 {args.videoFilePath} -loglevel panic"
-
+        command = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(args.videoPath),
+            "-qscale:v",
+            "2",
+            "-threads",
+            str(args.nDataLoaderThread),
+            "-async",
+            "1",
+            "-r",
+            "25",
+            str(args.videoFilePath),
+            "-loglevel",
+            "panic",
+        ]
     else:
-        command = f"ffmpeg -y -i {args.videoPath} -qscale:v 2 -threads {args.nDataLoaderThread} -ss {args.start} -to {args.start+args.duration} -async 1 -r 25 {args.videoFilePath} -loglevel panic"
-    subprocess.call(command, shell=True, stdout=None)
+        command = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(args.videoPath),
+            "-qscale:v",
+            "2",
+            "-threads",
+            str(args.nDataLoaderThread),
+            "-ss",
+            str(args.start),
+            "-to",
+            str(args.start + args.duration),
+            "-async",
+            "1",
+            "-r",
+            "25",
+            str(args.videoFilePath),
+            "-loglevel",
+            "panic",
+        ]
+    subprocess.run(command, shell=False, check=True)
     sys.stderr.write(
         time.strftime("%Y-%m-%d %H:%M:%S")
         + f" Extract the video and save in {args.videoFilePath} \r\n"
@@ -474,16 +573,47 @@ def run_pipeline(video_name: str, video_folder: str, output_dir: str):
 
     # Extract audio
     args.audioFilePath = os.path.join(args.pyaviPath, "audio.wav")
-    command = f"ffmpeg -y -i {args.videoFilePath} -qscale:a 0 -ac 1 -vn -threads {args.nDataLoaderThread} -ar 16000 {args.audioFilePath} -loglevel panic"
-    subprocess.call(command, shell=True, stdout=None)
+    command = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(args.videoFilePath),
+        "-qscale:a",
+        "0",
+        "-ac",
+        "1",
+        "-vn",
+        "-threads",
+        str(args.nDataLoaderThread),
+        "-ar",
+        "16000",
+        str(args.audioFilePath),
+        "-loglevel",
+        "panic",
+    ]
+    subprocess.run(command, shell=False, check=True)
     sys.stderr.write(
         time.strftime("%Y-%m-%d %H:%M:%S")
         + f" Extract the audio and save in {args.audioFilePath} \r\n"
     )
 
     # Extract the video frames
-    command = f"ffmpeg -y -i {args.videoFilePath} -qscale:v 2 -threads {args.nDataLoaderThread} -f image2 {os.path.join(args.pyframesPath, '%06d.jpg')} -loglevel panic"
-    subprocess.call(command, shell=True, stdout=None)
+    command = [
+        "ffmpeg",
+        "-y",
+        "-i",
+        str(args.videoFilePath),
+        "-qscale:v",
+        "2",
+        "-threads",
+        str(args.nDataLoaderThread),
+        "-f",
+        "image2",
+        os.path.join(args.pyframesPath, "%06d.jpg"),
+        "-loglevel",
+        "panic",
+    ]
+    subprocess.run(command, shell=False, check=True)
     sys.stderr.write(
         time.strftime("%Y-%m-%d %H:%M:%S")
         + f" Extract the frames and save in {args.pyframesPath} \r\n"
