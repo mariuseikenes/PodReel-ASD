@@ -1,9 +1,11 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+CLIP_ID_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
 
 
 class DetectRequest(BaseModel):
     clip_url: str  # Signed S3 URL
-    clip_id: str
+    clip_id: str = Field(pattern=CLIP_ID_PATTERN)
     clip_ext: str
     start: int
     end: int
