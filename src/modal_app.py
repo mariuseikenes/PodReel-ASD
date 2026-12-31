@@ -45,6 +45,10 @@ def run_pipeline_gpu(clip_id: str, video_bytes: bytes) -> list:
     import sys, pathlib, tempfile
 
     sys.path.insert(0, "/root")
+    from podreel_asd.validation import validate_clip_id
+
+    validate_clip_id(clip_id)
+
     from podreel_asd.asd_core.columbia_pipeline import run_pipeline
     from podreel_asd.services.format import format_detection
 
