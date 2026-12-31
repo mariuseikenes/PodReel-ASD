@@ -1,6 +1,7 @@
 # app/routes/detect.py
 
 from enum import Enum
+import tempfile
 import time
 import uuid
 from typing import Optional
@@ -52,41 +53,43 @@ def prune_finished_jobs() -> None:
 async def process_clip(job_id: str, req: DetectRequest):
     async with pipeline_semaphore:
         jobs[job_id].status = JobStatus.running
-        input_path = Path(f"/tmp/{req.clip_id}.mp4")
         try:
-            command = [
-                "ffmpeg",
-                "-y",
-                "-i",
-                req.clip_url,
-                "-ss",
-                str(req.start / 1000),
-                "-t",
-                str((req.end - req.start) / 1000),
-                "-map",
-                "0:v:0",
-                "-map",
-                "0:a?",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "veryfast",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "aac",
-                str(input_path),
-            ]
-            proc = await asyncio.create_subprocess_exec(
-                *command,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            _, stderr = await proc.communicate()
-            if proc.returncode != 0:
-                raise RuntimeError(f"ffmpeg failed: {stderr.decode()}")
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                input_path = Path(tmp_dir) / f"{uuid.uuid4().hex}.mp4"
+                command = [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    req.clip_url,
+                    "-ss",
+                    str(req.start / 1000),
+                    "-t",
+                    str((req.end - req.start) / 1000),
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "0:a?",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    str(input_path),
+                ]
+                proc = await asyncio.create_subprocess_exec(
+                    *command,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                _, stderr = await proc.communicate()
+                if proc.returncode != 0:
+                    raise RuntimeError(f"ffmpeg failed: {stderr.decode()}")
 
-            video_bytes = input_path.read_bytes()
+                video_bytes = input_path.read_bytes()
+
             segments = await _run_pipeline_gpu.remote.aio(req.clip_id, video_bytes)
 
             jobs[job_id].result = DetectResponse(frames=segments)
@@ -96,9 +99,6 @@ async def process_clip(job_id: str, req: DetectRequest):
             print(Exception, e)
             jobs[job_id].status = JobStatus.failed
             jobs[job_id].error = str(e)
-
-        finally:
-            input_path.unlink(missing_ok=True)
 
 
 @router.post("/detect-active-faces")
